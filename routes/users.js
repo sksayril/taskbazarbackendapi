@@ -129,7 +129,7 @@ function generateReferCode() {
 // ==================== OTP VERIFICATION APIs ====================
 
 
-const APITXT_AUTH_KEY = process.env.APITXT_AUTH_KEY || 'FXRj5tiFpJNQbfDmUMOZRLMy5jLlJhj8-ULs2pHxPGg';
+const APITXT_AUTH_KEY = process.env.APITXT_AUTH_KEY || 'RAxW2kUJvEpoLB7s1W2xEqj-zXYchR0Q2edwPbuQNRo';
 
 function sendSmsOtp(mobile, otp) {
   return new Promise((resolve) => {
