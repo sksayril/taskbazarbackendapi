@@ -7,6 +7,14 @@ let schema = new mongoose.Schema({
         unique: true,
         trim: true
     },
+    Email: {
+        type: String,
+        required: false,
+        unique: true,
+        sparse: true,
+        trim: true,
+        lowercase: true
+    },
     MobileNumber: {
         type: String,
         required: true,

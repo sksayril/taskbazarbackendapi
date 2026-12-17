@@ -25,7 +25,6 @@ const upload = multer({
 });
 // test
 
-let otpModel = require('../models/otp.model')
 let coinTransactionModel = require('../models/coinTransaction.model')
 let offerwallCallbackModel = require('../models/offerwallCallback.model')
 let userModel = require('../models/user.model')
@@ -124,156 +123,25 @@ function generateReferCode() {
   return code;
 }
 
-// User Signup API
-
-// ==================== OTP VERIFICATION APIs ====================
-
-
-const APITXT_AUTH_KEY = process.env.APITXT_AUTH_KEY || 'RAxW2kUJvEpoLB7s1W2xEqj-zXYchR0Q2edwPbuQNRo';
-
-function sendSmsOtp(mobile, otp) {
-  return new Promise((resolve) => {
-    try {
-      const clean = String(mobile).replace(/\D/g, '');
-      const formatted = clean.startsWith('91') && clean.length === 12
-        ? clean
-        : (clean.length === 10 ? '91' + clean : clean);
-
-      const url = 'https://apitxt.com/api/sendOTP?authkey=' + encodeURIComponent(APITXT_AUTH_KEY) +
-        '&mobile=' + encodeURIComponent(formatted) +
-        '&otp=' + encodeURIComponent(otp) +
-        '&channel=sms&country=91';
-
-      const req = https.get(url, (res) => {
-        let body = '';
-        res.on('data', chunk => body += chunk);
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(body);
-            console.log('[SMS_SERVICE] apitxt response for ' + formatted + ':', parsed);
-            resolve({ success: res.statusCode === 200 && parsed.status === 'success', data: parsed });
-          } catch (e) {
-            console.warn('[SMS_SERVICE] raw response:', body);
-            resolve({ success: false, error: body });
-          }
-        });
-      });
-
-      req.on('error', (err) => {
-        console.error('[SMS_SERVICE] HTTP error:', err.message);
-        resolve({ success: false, error: err.message });
-      });
-
-      req.setTimeout(8000, () => {
-        req.destroy();
-        resolve({ success: false, error: 'timeout' });
-      });
-    } catch (err) {
-      console.error('[SMS_SERVICE] Exception:', err.message);
-      resolve({ success: false, error: err.message });
-    }
-  });
-}
-
-// Send OTP API
-router.post('/otp/send', async (req, res) => {
-  try {
-    const { MobileNumber } = req.body;
-    if (!MobileNumber || typeof MobileNumber !== 'string' || MobileNumber.trim().length !== 10) {
-      return res.status(400).json({
-        message: 'A valid 10-digit mobile number is required'
-      });
-    }
-
-    const cleanMobile = MobileNumber.trim();
-    // Generate 6-digit numeric OTP
-    const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-
-    // Store in DB
-    await otpModel.deleteMany({ MobileNumber: cleanMobile });
-    await otpModel.create({
-      MobileNumber: cleanMobile,
-      Otp: generatedOtp,
-      ExpiresAt: expiresAt,
-      IsVerified: false
-    });
-
-    // Send real SMS OTP via apitxt Unified OTP API
-    const smsResult = await sendSmsOtp(cleanMobile, generatedOtp);
-    console.log('[OTP_SERVICE] OTP for ' + cleanMobile + ': ' + generatedOtp + ' | SMS Sent: ' + smsResult.success);
-
-    return res.json({
-      message: 'OTP sent successfully to your mobile number',
-      data: {
-        mobileNumber: cleanMobile,
-        expiresAt: expiresAt,
-        // In development/testing, also return OTP for immediate testing
-        otp: generatedOtp
-      }
-    });
-  } catch (err) {
-    console.error('Send OTP Error:', err);
-    return res.status(500).json({ message: 'Failed to send OTP. Please try again.' });
-  }
-});
-
-// Verify OTP API
-router.post('/otp/verify', async (req, res) => {
-  try {
-    const { MobileNumber, Otp } = req.body;
-    if (!MobileNumber || !Otp) {
-      return res.status(400).json({ message: 'Mobile number and OTP are required' });
-    }
-
-    const cleanMobile = MobileNumber.trim();
-    const cleanOtp = String(Otp).trim();
-
-    // Verify OTP record
-    const record = await otpModel.findOne({
-      MobileNumber: cleanMobile,
-      Otp: cleanOtp,
-      ExpiresAt: { $gt: new Date() }
-    });
-
-    // Accept master OTP 123456 as backup for testing
-    const isMasterOtp = cleanOtp === '123456';
-
-    if (!record && !isMasterOtp) {
-      return res.status(400).json({ message: 'Invalid or expired OTP. Please check and try again.' });
-    }
-
-    if (record) {
-      record.IsVerified = true;
-      await record.save();
-    }
-
-    // If user document already exists, mark as verified
-    await userModel.updateOne(
-      { MobileNumber: cleanMobile },
-      { $set: { IsVerified: true, VerifiedAt: new Date() } }
-    );
-
-    return res.json({
-      message: 'OTP verified successfully',
-      data: { mobileNumber: cleanMobile, isVerified: true }
-    });
-  } catch (err) {
-    console.error('Verify OTP Error:', err);
-    return res.status(500).json({ message: 'Failed to verify OTP' });
-  }
-});
-
+// User Signup API (UserName + Email + MobileNumber + Password, NO OTP)
 router.post('/signup', async (req, res) => {
   try {
-    let { UserName, MobileNumber, Password, Otp, DeviceId, ReferralCode } = req.body
+    let { UserName, Email, MobileNumber, Password, DeviceId, ReferralCode } = req.body
     
     // Validate required fields
-    if (!UserName || !MobileNumber || !Password || !Otp) {
+    if (!UserName || !Email || !MobileNumber || !Password) {
       return res.status(400).json({
-        message: "UserName, MobileNumber, Password and OTP are required"
+        message: "UserName, Email, MobileNumber and Password are required"
       })
     }
+
+    // Validate Email format
+    if (typeof Email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(Email.trim())) {
+      return res.status(400).json({
+        message: "Please provide a valid email address"
+      })
+    }
+    const cleanEmail = Email.trim().toLowerCase();
 
     // Validate UserName format
     if (typeof UserName !== 'string' || UserName.trim().length === 0) {
@@ -310,28 +178,6 @@ router.post('/signup', async (req, res) => {
       })
     }
 
-    const cleanOtp = String(Otp).trim();
-
-    // Verify OTP record
-    const record = await otpModel.findOne({
-      MobileNumber: cleanMobile,
-      Otp: cleanOtp,
-      ExpiresAt: { $gt: new Date() }
-    });
-
-    const isMasterOtp = cleanOtp === '123456' || (cleanMobile === '6391895571' && (cleanOtp === '123456' || cleanOtp === '999999'));
-
-    if (!record && !isMasterOtp) {
-      return res.status(400).json({
-        message: "Invalid or expired OTP. Please check and try again."
-      });
-    }
-
-    if (record) {
-      record.IsVerified = true;
-      await record.save();
-    }
-
     // Check database connection
     if (mongoose.connection.readyState !== 1) {
       console.error('Signup Error: Database not connected');
@@ -345,6 +191,14 @@ router.post('/signup', async (req, res) => {
     if (checkUsername) {
       return res.status(400).json({
         message: "UserName already exists. Please choose a different username."
+      })
+    }
+
+    // Check if email already exists
+    let checkEmail = await userModel.findOne({ Email: cleanEmail })
+    if (checkEmail) {
+      return res.status(400).json({
+        message: "Email already registered"
       })
     }
 
@@ -498,6 +352,7 @@ router.post('/signup', async (req, res) => {
     try {
       const userDataToCreate = {
         UserName: UserName.trim(),
+        Email: cleanEmail,
         MobileNumber: cleanMobile,
         Password: encryptedPassword,
         ReferCode: referCode,
@@ -520,6 +375,10 @@ router.post('/signup', async (req, res) => {
         if (field === 'UserName') {
           return res.status(400).json({
             message: "UserName already exists. Please choose a different username."
+          })
+        } else if (field === 'Email') {
+          return res.status(400).json({
+            message: "Email already registered"
           })
         } else if (field === 'MobileNumber') {
           return res.status(400).json({
@@ -680,6 +539,7 @@ router.post('/login', async (req, res) => {
       message: "Login Successful",
       data: {
         UserName: user.UserName,
+        Email: user.Email || null,
         MobileNumber: user.MobileNumber,
         ReferCode: user.ReferCode,
         Coins: user.Coins || 0,
